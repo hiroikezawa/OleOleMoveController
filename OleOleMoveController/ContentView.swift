@@ -7,7 +7,7 @@
 //
 //    最上段      アプリ名 / MIDI接続（M）/ バッテリー残量 / ストップウォッチ（タップでSTART/STOP、長押しでRESET）
 //    左上        Move Mirror Display（残りの面積で最大の 2:1）
-//    右上        スライダー KICK / HAT / S1〜S4
+//    右上        スライダー KICK / HAT / S1〜S4、その下にボタン B1〜B8（タップでCC送信、長押しで設定）
 //    左下 / 右下 XYパッド 2つで1セット（参考アプリと同じ 180×180）。MIDI設定はセット単位で ◁ ▷ 切り替え
 //                右下のセットのみパッドの左にフェーダー（CH/CC はMIDI設定ごと）
 //
@@ -35,6 +35,11 @@ struct ControllerLayout: Equatable {
     /// 右下のセット横のフェーダーとパッドの間隔
     static let faderSpacing: CGFloat = 20
     static let sliderCount: CGFloat = CGFloat(AppConfiguration.knobCount + AppConfiguration.defaultDrumFaders.count)
+    /// スライダー下のボタン列の高さとボタン間隔
+    static let buttonRowHeight: CGFloat = 50
+    static let buttonSpacing: CGFloat = 8
+    /// スライダー本体 + 名前（8 + 30）の高さ
+    static let sliderBlockHeight: CGFloat = sliderHeight + 8 + 30
 
     let margin: CGFloat = 16
     let spacing: CGFloat = 16
@@ -66,6 +71,11 @@ struct ControllerLayout: Equatable {
     }
 
     var mirrorWidth: CGFloat { mirrorHeight * 2 }
+
+    /// 右列上段のうちスライダーに使う高さ（下にボタン列を置くぶん減らす。Move画面の大きさは変えない）
+    var sliderAreaHeight: CGFloat {
+        max(ControllerLayout.sliderBlockHeight, topAreaHeight - ControllerLayout.buttonRowHeight - spacing)
+    }
 }
 
 struct ContentView: View {
@@ -107,8 +117,13 @@ struct ContentView: View {
                                                   labelWidth: ControllerLayout.sliderWidth + layout.sliderSpacing)
                                 }
                             }
-                            .frame(width: layout.rightColumnWidth, height: layout.topAreaHeight, alignment: .topTrailing)
+                            .frame(width: layout.rightColumnWidth, height: layout.sliderAreaHeight, alignment: .topTrailing)
                             .simultaneousGesture(interactionWatcher)
+                            // フェーダー（スライダー）の下・右下XYパッドの上にボタン8個
+                            ButtonRow(buttons: app.buttons, height: ControllerLayout.buttonRowHeight,
+                                      spacing: ControllerLayout.buttonSpacing)
+                                .frame(width: layout.rightColumnWidth)
+                                .simultaneousGesture(interactionWatcher)
                             XYPadSetControl(set: app.padSets[1], padSize: ControllerLayout.padSize,
                                             spacing: ControllerLayout.padSpacing,
                                             faderWidth: ControllerLayout.sliderWidth,

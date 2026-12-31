@@ -87,6 +87,8 @@ enum ControlID: Hashable {
     case padY(Int)
     /// XYパッドセット横のフェーダー（セット番号）
     case fader(Int)
+    /// スライダー下のボタン（番号）
+    case button(Int)
     case test
 }
 

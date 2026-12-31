@@ -15,6 +15,8 @@ import Observation
 struct ProbeResult: Equatable {
     enum Outcome: Equatable {
         case ok(remote: String, milliseconds: Int)
+        /// Schwung Manager には届いたが未サインイン（/login へリダイレクト）
+        case needsSignIn(remote: String, milliseconds: Int)
         case httpError(String)
         case failed(String)
         case noInterface
@@ -38,14 +40,25 @@ struct ProbeResult: Equatable {
 
     var isOK: Bool { if case .ok = outcome { return true } else { return false } }
 
+    /// 経路として到達できたか（サインイン待ちも含む）
+    var isReachable: Bool {
+        switch outcome {
+        case .ok, .needsSignIn: return true
+        default: return false
+        }
+    }
+
     var remoteIP: String? {
-        if case .ok(let remote, _) = outcome { return remote }
-        return nil
+        switch outcome {
+        case .ok(let remote, _), .needsSignIn(let remote, _): return remote
+        default: return nil
+        }
     }
 
     var summary: String {
         switch outcome {
         case .ok(let remote, let ms): return "OK  \(remote)  \(ms) ms"
+        case .needsSignIn(let remote, let ms): return "OK (要サインイン)  \(remote)  \(ms) ms"
         case .httpError(let m): return "Reached, but \(m)"
         case .failed(let m): return m
         case .noInterface: return "No interface"
@@ -103,16 +116,18 @@ final class MirrorDiagnostics {
     /// 推奨経路の説明。
     var recommendation: String? {
         guard !results.isEmpty else { return nil }
-        if results.first(where: { $0.route == .wired })?.isOK == true {
-            return "USB-C（有線）経由で Mirror に到達できます。"
+        let signInNote = results.contains { if case .needsSignIn = $0.outcome { return true } else { return false } }
+            ? "（未サインイン：ミラー画面をタップし、Move に表示されるコードを入力してください）" : ""
+        if results.first(where: { $0.route == .wired })?.isReachable == true {
+            return "USB-C（有線）経由で Mirror に到達できます。" + signInNote
         }
-        if results.first(where: { $0.route == .wifi })?.isOK == true {
-            return "USB経由のネットワークはありません。Wi-Fi 経由で表示します。"
+        if results.first(where: { $0.route == .wifi })?.isReachable == true {
+            return "USB経由のネットワークはありません。Wi-Fi 経由で表示します。" + signInNote
         }
-        if results.first(where: { $0.route == .any })?.isOK == true {
-            return "到達可能です（経路は自動選択）。"
+        if results.first(where: { $0.route == .any })?.isReachable == true {
+            return "到達可能です（経路は自動選択）。" + signInNote
         }
-        return "到達できません。MoveとiPadを同じWi-Fiに接続し、Move側で Mirror Display を ON にしてください。move.local が解決できない場合は IP アドレスを指定してください。"
+        return "到達できません。MoveとiPadを同じWi-Fiに接続し、Move側で Mirror Display を ON にしてください。move.local が解決できない場合は IP アドレスを指定してください。（Schwung v1.10 以降は :7681 ではなく :7700/mirror です）"
     }
 
     /// 解決されたIP（move.local → 192.168.x.x 等）。URLをIP指定に切り替える際に使う。
@@ -124,14 +139,15 @@ final class MirrorDiagnostics {
             return
         }
         let port = url.port ?? (url.scheme == "https" ? 443 : 80)
+        let path = url.path.isEmpty ? "/" : url.path
         isChecking = true
         checkedURL = url.absoluteString
         results = []
         let wired = hasWired, wifi = hasWiFi
 
-        async let w = wired ? HTTPProbe.run(host: host, port: port, route: .wired) : ProbeResult(route: .wired, outcome: .noInterface)
-        async let f = wifi ? HTTPProbe.run(host: host, port: port, route: .wifi) : ProbeResult(route: .wifi, outcome: .noInterface)
-        async let a = HTTPProbe.run(host: host, port: port, route: .any)
+        async let w = wired ? HTTPProbe.run(host: host, port: port, path: path, route: .wired) : ProbeResult(route: .wired, outcome: .noInterface)
+        async let f = wifi ? HTTPProbe.run(host: host, port: port, path: path, route: .wifi) : ProbeResult(route: .wifi, outcome: .noInterface)
+        async let a = HTTPProbe.run(host: host, port: port, path: path, route: .any)
         results = await [w, f, a]
         isChecking = false
     }
@@ -140,7 +156,8 @@ final class MirrorDiagnostics {
 /// Network.framework で直接 TCP 接続し、最小限の HTTP GET を送って配信ページかどうか確認する。
 /// （NWConnection は経路のインターフェース種別を指定できる。URLSession では指定できない）
 enum HTTPProbe {
-    static func run(host: String, port: Int, route: ProbeResult.Route, timeout: TimeInterval = 3) async -> ProbeResult {
+    static func run(host: String, port: Int, path: String = "/", route: ProbeResult.Route,
+                    timeout: TimeInterval = 3) async -> ProbeResult {
         await withCheckedContinuation { (cont: CheckedContinuation<ProbeResult, Never>) in
             let params = NWParameters.tcp
             if let type = route.interfaceType { params.requiredInterfaceType = type }
@@ -164,7 +181,7 @@ enum HTTPProbe {
                 switch state {
                 case .ready:
                     let remote = Self.remoteDescription(conn) ?? host
-                    let req = "GET / HTTP/1.1\r\nHost: \(host)\r\nConnection: close\r\nUser-Agent: OleOleMoveController\r\n\r\n"
+                    let req = "GET \(path) HTTP/1.1\r\nHost: \(host)\r\nConnection: close\r\nUser-Agent: OleOleMoveController\r\n\r\n"
                     conn.send(content: req.data(using: .utf8), completion: .contentProcessed { error in
                         if let error { finish(.failed(error.localizedDescription)); return }
                     })
@@ -172,7 +189,11 @@ enum HTTPProbe {
                         let text = String(decoding: data.prefix(8192), as: UTF8.self)
                         let ms = Int(Date().timeIntervalSince(started) * 1000)
                         let statusLine = text.split(separator: "\r\n", maxSplits: 1).first.map(String.init) ?? ""
-                        if !statusLine.contains(" 200") {
+                        let redirectsToLogin = statusLine.contains(" 30")
+                            && text.range(of: "\r\nLocation: /login", options: .caseInsensitive) != nil
+                        if redirectsToLogin {
+                            finish(.needsSignIn(remote: remote, milliseconds: ms))
+                        } else if !statusLine.contains(" 200") {
                             finish(.httpError(statusLine.isEmpty ? "no HTTP response" : statusLine))
                         } else if text.contains("<canvas") || text.contains("EventSource") {
                             finish(.ok(remote: remote, milliseconds: ms))

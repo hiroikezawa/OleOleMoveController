@@ -33,7 +33,7 @@ final class ConfigurationTests: XCTestCase {
             XCTAssertFalse(pad.presets[0].reverseY)
         }
         XCTAssertTrue(c.pads.allSatisfy(\.isEnabled))
-        XCTAssertEqual(c.mirrorURL, "http://172.16.254.1:7681")  // USB-C 経由
+        XCTAssertEqual(c.mirrorURL, "http://172.16.254.1:7700/mirror")  // USB-C 経由（Schwung Manager）
         XCTAssertTrue(c.mirrorWifiFallback)
         XCTAssertNil(c.midiDestination)
     }
@@ -52,7 +52,7 @@ final class ConfigurationTests: XCTestCase {
         c.pads[1].selectedPreset = 1
         c.pads[1].isEnabled = false
         c.midiDestination = MIDIDestinationIdentity(uniqueID: 12345, name: "Move")
-        c.mirrorURL = "http://192.168.1.100:7681"
+        c.mirrorURL = "http://192.168.1.100:7700/mirror"
         c.stopwatch = StopwatchState(runningSince: Date(timeIntervalSince1970: 1000), accumulated: 12, showsMilliseconds: true)
         store.saveNow(c)
 
@@ -70,9 +70,9 @@ final class ConfigurationTests: XCTestCase {
     }
 
     func testPartialJSONFillsMissingKeys() throws {
-        let json = #"{"mirrorURL":"http://10.0.0.5:7681","knobs":[{"name":"A","assignment":{"channel":2,"controller":5},"value":3}]}"#
+        let json = #"{"mirrorURL":"http://10.0.0.5:7700/mirror","knobs":[{"name":"A","assignment":{"channel":2,"controller":5},"value":3}]}"#
         let c = try JSONDecoder().decode(AppConfiguration.self, from: Data(json.utf8))
-        XCTAssertEqual(c.mirrorURL, "http://10.0.0.5:7681")
+        XCTAssertEqual(c.mirrorURL, "http://10.0.0.5:7700/mirror")
         XCTAssertEqual(c.knobs.count, 4)
         XCTAssertEqual(c.knobs[0].name, "A")
         XCTAssertEqual(c.knobs[1], KnobConfiguration.default(index: 1))
@@ -96,11 +96,22 @@ final class ConfigurationTests: XCTestCase {
     func testLegacyMoveLocalDefaultMigratesToUSB() throws {
         let legacy = #"{"mirrorURL":"http://move.local:7681"}"#
         XCTAssertEqual(try JSONDecoder().decode(AppConfiguration.self, from: Data(legacy.utf8)).mirrorURL,
-                       "http://172.16.254.1:7681")
-        // ユーザーが明示的に指定したIPはそのまま
+                       "http://172.16.254.1:7700/mirror")
+        // ユーザーが明示的に指定したホストは保ったまま、Schwung Manager の /mirror に読み替える
         let custom = #"{"mirrorURL":"http://192.168.1.100:7681"}"#
         XCTAssertEqual(try JSONDecoder().decode(AppConfiguration.self, from: Data(custom.utf8)).mirrorURL,
-                       "http://192.168.1.100:7681")
+                       "http://192.168.1.100:7700/mirror")
+        let usb = #"{"mirrorURL":"http://172.16.254.1:7681"}"#
+        XCTAssertEqual(try JSONDecoder().decode(AppConfiguration.self, from: Data(usb.utf8)).mirrorURL,
+                       "http://172.16.254.1:7700/mirror")
+    }
+
+    @MainActor
+    func testSignInURL() {
+        let m = MirrorController(urlString: "http://move.local:7700/mirror", tint: false)
+        XCTAssertEqual(m.signInURL?.absoluteString, "http://move.local:7700/login?next=/mirror")
+        XCTAssertTrue(MirrorController.isSignInPage(URL(string: "http://move.local:7700/login?next=%2Fmirror")))
+        XCTAssertFalse(MirrorController.isSignInPage(URL(string: "http://move.local:7700/mirror")))
     }
 
     /// 旧形式（パッド2つ、MIDI設定1つ、ノブ名 "KNOB n"）の保存データから移行できる。

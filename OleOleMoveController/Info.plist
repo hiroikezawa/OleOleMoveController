@@ -11,7 +11,7 @@
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Ableton Move（Move Everything）のMirror Display（http://move.local:7681）をローカルネットワーク経由で表示します。</string>
+	<string>Ableton Move（Schwung）のMirror Display（http://move.local:7700/mirror）をローカルネットワーク経由で表示します。</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

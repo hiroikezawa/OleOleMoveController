@@ -117,6 +117,59 @@ final class KnobModel: Identifiable {
     }
 }
 
+// MARK: - Button
+
+/// スライダー下のボタン。タップ（押した瞬間）で設定値を送信する。
+@Observable
+@MainActor
+final class ButtonModel: Identifiable {
+    let index: Int
+    nonisolated var id: Int { index }
+
+    var name: String { didSet { onChange?() } }
+    var assignment: CCAssignment { didSet { onChange?() } }
+    /// タップ時に送る値 0...127
+    var value: Int { didSet { onChange?() } }
+    /// 押下中（見た目の発光用）
+    private(set) var isPressed = false
+
+    @ObservationIgnored weak var midi: MIDIManager?
+    @ObservationIgnored var onChange: (() -> Void)?
+
+    init(index: Int, configuration: ButtonConfiguration) {
+        self.index = index
+        name = configuration.name
+        assignment = configuration.assignment
+        value = MIDIRange.clamp7bit(configuration.value)
+    }
+
+    var configuration: ButtonConfiguration {
+        ButtonConfiguration(name: name, assignment: assignment, value: value)
+    }
+
+    var message: ControlChange { assignment.message(value: value) }
+
+    /// 指が触れた瞬間に送る（離すまで待たないので遅れない）。押しっぱなしで再送はしない。
+    func press() {
+        guard !isPressed else { return }
+        isPressed = true
+        send()
+    }
+
+    func release() { isPressed = false }
+
+    /// 連打しても毎回届くよう、重複抑制せず必ず送る。
+    func send() {
+        midi?.send(message, for: .button(index), mode: .force)
+    }
+
+    func apply(_ c: ButtonConfiguration) {
+        name = c.name
+        assignment = c.assignment
+        value = MIDIRange.clamp7bit(c.value)
+    }
+}
+
 // MARK: - XY Pad
 
 @Observable
@@ -392,6 +445,8 @@ final class AppModel {
     let pads: [XYPadModel]
     /// XY 1・2 = SET 1（左下）、XY 3・4 = SET 2（右下）
     let padSets: [XYPadSetModel]
+    /// スライダーの下・右下XYパッドの上に並ぶボタン
+    let buttons: [ButtonModel]
     let midi: MIDIManager
     let stopwatch: StopwatchModel
     let mirror: MirrorController
@@ -417,6 +472,7 @@ final class AppModel {
             // 右下のセット（SET 2）だけパッドの左にフェーダーを置く
             XYPadSetModel(index: $0 / 2, pads: [padModels[$0], padModels[$0 + 1]], hasFader: $0 / 2 == 1)
         }
+        buttons = config.buttons.enumerated().map { ButtonModel(index: $0.offset, configuration: $0.element) }
         stopwatch = StopwatchModel(state: config.stopwatch)
         mirror = MirrorController(urlString: config.mirrorURL, tint: config.mirrorTint,
                                   wifiFallback: config.mirrorWifiFallback)
@@ -426,6 +482,7 @@ final class AppModel {
         let save: () -> Void = { [weak self] in self?.scheduleSave() }
         for k in knobs + drumFaders { k.midi = midi; k.onChange = save }
         for p in pads { p.midi = midi; p.onChange = save }
+        for b in buttons { b.midi = midi; b.onChange = save }
         stopwatch.onChange = { [weak self] in self?.saveNow() } // 開始/停止は即保存
         mirror.onChange = save
         midi.onPreferenceChanged = save
@@ -454,6 +511,7 @@ final class AppModel {
         AppConfiguration(knobs: knobs.map(\.configuration),
                          pads: pads.map(\.configuration),
                          drumFaders: drumFaders.map(\.configuration),
+                         buttons: buttons.map(\.configuration),
                          midiDestination: midi.preferred,
                          mirrorURL: mirror.urlString,
                          mirrorTint: mirror.tint,
@@ -482,6 +540,7 @@ final class AppModel {
         for (k, c) in zip(knobs, d.knobs) { k.apply(c) }
         for (k, c) in zip(drumFaders, d.drumFaders) { k.apply(c) }
         for (p, c) in zip(pads, d.pads) { p.apply(c) }
+        for (b, c) in zip(buttons, d.buttons) { b.apply(c) }
         saveNow()
     }
 }

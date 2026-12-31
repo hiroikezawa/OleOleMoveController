@@ -156,6 +156,38 @@ struct KnobSettingsView: View {
     }
 }
 
+// MARK: - Button settings
+
+struct ButtonSettingsView: View {
+    @Bindable var model: ButtonModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SheetHeader(title: "\(model.name) SETUP")
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    SettingsSectionHeader(title: "NAME")
+                    NameField(placeholder: "Name", text: $model.name)
+
+                    SettingsSectionHeader(title: "MIDI")
+                    NumberEditor(title: "MIDI CH", value: $model.assignment.channel, range: MIDIRange.channels)
+                    NumberEditor(title: "CC", value: $model.assignment.controller, range: MIDIRange.sevenBit)
+                    NumberEditor(title: "VALUE", value: $model.value, range: MIDIRange.sevenBit)
+
+                    SettingsSectionHeader(title: "SEND (CC LEARN)")
+                    Button("SEND") { model.send() }.buttonStyle(.neon)
+                    Text("タップした瞬間に VALUE の値を送信します。")
+                        .font(.caption)
+                        .foregroundStyle(Theme.label.opacity(0.7))
+                }
+                .padding(.bottom, 40)
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .settingsChrome()
+    }
+}
+
 // MARK: - XY pad set settings
 
 /// XYパッドセット（2パッド）のMIDI設定。左に設定の一覧、右に選択中の設定の2パッド分の内容。
@@ -426,7 +458,7 @@ struct GlobalSettingsView: View {
     private var mirrorSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             SettingsSectionHeader(title: "MOVE MIRROR DISPLAY")
-            Text("Move Everything: Shift+Vol+Step2 → Display → Mirror Display ON")
+            Text("Schwung: Global Settings → Display → Mirror Display ON。v1.10 以降は Schwung Manager（:7700/mirror）経由で、初回はミラー画面をタップして Move に出るコードでサインインします。")
                 .font(.caption).foregroundStyle(Theme.label.opacity(0.7))
             HStack(spacing: 8) {
                 TextField(MirrorController.usbURL, text: $urlDraft)
@@ -513,7 +545,7 @@ struct GlobalSettingsView: View {
             urlError = nil
             urlDraft = mirror.urlString
         } else {
-            urlError = "URLが不正です（例: http://192.168.1.100:7681）"
+            urlError = "URLが不正です（例: http://192.168.1.100:7700/mirror）"
         }
     }
 
@@ -528,7 +560,7 @@ struct GlobalSettingsView: View {
             }
             SettingsSectionHeader(title: "CONTROLS")
             Button("RESET CH/CC TO DEFAULTS") { confirmReset = true }.buttonStyle(.neon(size: 13))
-            Text("初期値: S1-S4 = CH1 CC20-23 / XY1 = CC24,25 / XY2 = CC26,27 / XY3 = CC28,29 / XY4 = CC30,31 / KICK = CC103 / HAT = CC104 / FADER = CC102")
+            Text("初期値: S1-S4 = CH1 CC20-23 / XY1 = CC24,25 / XY2 = CC26,27 / XY3 = CC28,29 / XY4 = CC30,31 / KICK = CC103 / HAT = CC104 / FADER = CC102 / B1-B8 = CH16 CC20-27 (VALUE 127)")
                 .font(.caption2).foregroundStyle(Theme.label.opacity(0.6))
         }
     }

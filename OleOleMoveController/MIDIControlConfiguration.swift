@@ -58,6 +58,34 @@ struct KnobConfiguration: Codable, Equatable {
     }
 }
 
+/// スライダーとXYパッドの間に並ぶボタン1つ分の設定。タップで value を送信する。
+struct ButtonConfiguration: Codable, Equatable {
+    var name: String
+    var assignment: CCAssignment
+    var value: Int  // 0...127（タップ時に送る値）
+
+    static func `default`(index: Int) -> ButtonConfiguration {
+        ButtonConfiguration(name: "B\(index + 1)",
+                            assignment: CCAssignment(channel: 16, controller: 20 + index),
+                            value: 127)
+    }
+
+    init(name: String, assignment: CCAssignment, value: Int) {
+        self.name = name
+        self.assignment = assignment
+        self.value = MIDIRange.clamp7bit(value)
+    }
+
+    private enum CodingKeys: String, CodingKey { case name, assignment, value }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(name: try c.decodeIfPresent(String.self, forKey: .name) ?? "B",
+                  assignment: try c.decode(CCAssignment.self, forKey: .assignment),
+                  value: try c.decodeIfPresent(Int.self, forKey: .value) ?? 127)
+    }
+}
+
 /// XYパッドの名前付きMIDI設定。パッドごとに複数持ち、ライブ中に切り替える。
 /// マーカー位置もMIDI設定ごとに持つ（切り替えたときに、そのパラメーターの最後の位置に戻る）。
 struct XYPadPreset: Codable, Equatable, Identifiable {
@@ -184,10 +212,22 @@ struct StopwatchState: Codable, Equatable {
 }
 
 struct AppConfiguration: Codable, Equatable {
-    /// 既定は USB-C 経由（Move の USB ネットワークの固定アドレス）
-    static let defaultMirrorURL = "http://172.16.254.1:7681"
+    /// 既定は USB-C 経由（Move の USB ネットワークの固定アドレス）。
+    /// Schwung v1.10.0 以降、ミラーは Schwung Manager（:7700/mirror）経由でのみ配信される。
+    static let defaultMirrorURL = "http://172.16.254.1:7700/mirror"
     /// 以前の既定値。保存データにこれが残っていたら USB に移行する。
     static let legacyMirrorURL = "http://move.local:7681"
+    /// 旧 display-server のポート（v1.10.0 以降はネットワークから届かない）
+    static let legacyMirrorPort = 7681
+
+    /// 旧 display-server（:7681）宛てのURLを、同じホストの Schwung Manager の /mirror に読み替える。
+    static func migratedMirrorURL(_ saved: String?) -> String {
+        guard let saved, saved != legacyMirrorURL else { return defaultMirrorURL }
+        guard var comps = URLComponents(string: saved), comps.port == legacyMirrorPort else { return saved }
+        comps.port = 7700
+        comps.path = "/mirror"
+        return comps.url?.absoluteString ?? saved
+    }
     static let knobCount = 4
     /// 左下に2つ、右下に2つ
     static let padCount = 4
@@ -197,9 +237,13 @@ struct AppConfiguration: Codable, Equatable {
         KnobConfiguration(name: "HAT", assignment: CCAssignment(channel: 1, controller: 104), value: 0),
     ]
 
+    /// スライダーの下・右下XYパッドの上に並ぶボタンの数
+    static let buttonCount = 8
+
     var knobs: [KnobConfiguration]
     var drumFaders: [KnobConfiguration]
     var pads: [XYPadConfiguration]
+    var buttons: [ButtonConfiguration]
     /// nil = 自動選択（Moveらしきポート優先）
     var midiDestination: MIDIDestinationIdentity?
     var mirrorURL: String
@@ -212,6 +256,7 @@ struct AppConfiguration: Codable, Equatable {
         AppConfiguration(knobs: (0..<knobCount).map { KnobConfiguration.default(index: $0) },
                          pads: (0..<padCount).map { XYPadConfiguration.default(index: $0) },
                          drumFaders: defaultDrumFaders,
+                         buttons: (0..<buttonCount).map { ButtonConfiguration.default(index: $0) },
                          midiDestination: nil,
                          mirrorURL: defaultMirrorURL,
                          mirrorTint: true,
@@ -221,11 +266,13 @@ struct AppConfiguration: Codable, Equatable {
     }
 
     init(knobs: [KnobConfiguration], pads: [XYPadConfiguration], drumFaders: [KnobConfiguration],
+         buttons: [ButtonConfiguration],
          midiDestination: MIDIDestinationIdentity?,
          mirrorURL: String, mirrorTint: Bool, mirrorWifiFallback: Bool, stopwatch: StopwatchState, midiLogEnabled: Bool) {
         self.knobs = knobs
         self.pads = pads
         self.drumFaders = drumFaders
+        self.buttons = buttons
         self.midiDestination = midiDestination
         self.mirrorURL = mirrorURL
         self.mirrorTint = mirrorTint
@@ -236,7 +283,7 @@ struct AppConfiguration: Codable, Equatable {
 
     // 将来キーが増減しても既存の保存データを壊さないよう、欠けているキーは既定値で補う。
     private enum CodingKeys: String, CodingKey {
-        case knobs, pads, drumFaders, midiDestination, mirrorURL, mirrorTint, mirrorWifiFallback, stopwatch, midiLogEnabled
+        case knobs, pads, drumFaders, buttons, midiDestination, mirrorURL, mirrorTint, mirrorWifiFallback, stopwatch, midiLogEnabled
     }
 
     init(from decoder: Decoder) throws {
@@ -248,9 +295,10 @@ struct AppConfiguration: Codable, Equatable {
                                defaults: d.pads)
         drumFaders = Self.normalized(try c.decodeIfPresent([KnobConfiguration].self, forKey: .drumFaders),
                                      defaults: d.drumFaders)
+        buttons = Self.normalized(try c.decodeIfPresent([ButtonConfiguration].self, forKey: .buttons),
+                                  defaults: d.buttons)
         midiDestination = try c.decodeIfPresent(MIDIDestinationIdentity.self, forKey: .midiDestination)
-        let savedURL = try c.decodeIfPresent(String.self, forKey: .mirrorURL)
-        mirrorURL = (savedURL == nil || savedURL == Self.legacyMirrorURL) ? d.mirrorURL : savedURL!
+        mirrorURL = Self.migratedMirrorURL(try c.decodeIfPresent(String.self, forKey: .mirrorURL))
         mirrorTint = try c.decodeIfPresent(Bool.self, forKey: .mirrorTint) ?? d.mirrorTint
         mirrorWifiFallback = try c.decodeIfPresent(Bool.self, forKey: .mirrorWifiFallback) ?? d.mirrorWifiFallback
         stopwatch = try c.decodeIfPresent(StopwatchState.self, forKey: .stopwatch) ?? d.stopwatch
